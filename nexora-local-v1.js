@@ -256,28 +256,30 @@ async function nexoraURLFile(rawURL,kind,mode="shared"){
   finally{clearTimeout(timer);}
 }
 async function nexoraFiles(action, records={}) {
- const db=await new Promise((resolve,reject)=>{
-   const req=indexedDB.open("NexoraAnalytics",1);
-   req.onupgradeneeded=()=>req.result.createObjectStore("excel");
-   req.onsuccess=()=>resolve(req.result);
-   req.onerror=()=>reject(req.error);
-   req.onblocked=()=>reject(Error("blocked"));
- });
- try {
-   return await new Promise((resolve,reject)=>{
-     const tx=db.transaction("excel",action==="read"?"readonly":"readwrite");
-     const store=tx.objectStore("excel");
-     let result;
-     tx.oncomplete=()=>resolve(result?.result);
-     tx.onabort=()=>reject(tx.error);
-     try {
-       if(action==="read")result=store.getAll();
-       if(action==="save")for(const item of Object.values(records))store.put(item,item.kind);
-       if(action==="remove")store.delete(records);
-       if(action==="clear")store.clear();
-     }catch(error){tx.abort();reject(error)}
-   })
- }finally{db.close()}
+ const b64 = bytes => { const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); let s=""; for(let i=0;i<u.length;i+=8192){ s+=String.fromCharCode.apply(null, u.subarray(i, i+8192)); } return btoa(s); };
+ const unb64 = str => { const bin = atob(str); const u = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return u.buffer; };
+ if(action==="read"){
+   const r = await fetch("/api/files", {headers:{"Accept":"application/json"}});
+   if(!r.ok) throw Error("read "+r.status);
+   const data = await r.json();
+   return (data.files||[]).map(f=>({kind:f.kind, name:f.name, bytes:unb64(f.bytesB64), sourceURL:f.sourceURL||"", sourceMode:f.sourceMode||"", updatedAt:f.updatedAt||0}));
+ }
+ if(action==="save"){
+   const items = Object.values(records).map(it=>({kind:it.kind, name:it.name, bytesB64:b64(it.bytes), sourceURL:it.sourceURL||"", sourceMode:it.sourceMode||"", updatedAt:it.updatedAt||Date.now()}));
+   const r = await fetch("/api/files", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({files:items})});
+   if(!r.ok) throw Error("save "+r.status);
+   return;
+ }
+ if(action==="remove"){
+   const r = await fetch("/api/files/"+encodeURIComponent(records), {method:"DELETE"});
+   if(!r.ok) throw Error("remove "+r.status);
+   return;
+ }
+ if(action==="clear"){
+   const r = await fetch("/api/files", {method:"DELETE"});
+   if(!r.ok) throw Error("clear "+r.status);
+   return;
+ }
 }
 y.createRoot(document.getElementById(`root`)).render(H.jsx(function(){let[e,t]=v.useState({}),[n,r]=v.useState(`dashboard`),[i,a]=v.useState({period:`all`,type:`all`,sector:`all`}),[o,s]=v.useState(true),[fileError,setFileError]=v.useState(""),[fileInfo,setFileInfo]=v.useState("Recuperando archivos…"),[urlKind,setUrlKind]=v.useState("clientes"),[urlInput,setUrlInput]=v.useState(""),[urlMode,setUrlMode]=v.useState("shared"),[urlPanelOpen,setUrlPanelOpen]=v.useState(false),[urlFocusRequest,setUrlFocusRequest]=v.useState(0),urlPanelRef=v.useRef(null),urlInputRef=v.useRef(null),[authToken,setAuthToken]=v.useState(""),[clientID,setClientID]=v.useState(""),[sharedMicrosoft,setSharedMicrosoft]=v.useState(false),[authStatus,setAuthStatus]=v.useState(""),[authBusy,setAuthBusy]=v.useState(false),[c,l]=v.useState([]),[u,d]=v.useState(!1),[f,p]=v.useState(`all`),m=v.useRef(null),h=U.filter(t=>e[t]).length,g=h===4,_=v.useMemo(()=>N(e),[e]),y=v.useMemo(()=>F(_,i),[_,i]),b=_.issues,S=b.filter(e=>e.gravedad===`Error`).length;
 v.useEffect(()=>{
@@ -347,7 +349,7 @@ async function removeExcel(kind){
    t(prev=>{const next={...prev};if(!kind)return {};delete next[kind];return next});
    if(!kind||kind===urlKind){setUrlInput("");setUrlMode("shared");setAuthToken("");setAuthStatus("");}if(!kind)nexoraTokens.clear();
    a({period:"all",type:"all",sector:"all"});l([]);setFileError("");setFileInfo("");
- }catch{setFileError("No se pudo eliminar la copia local. Vuelve a intentarlo.")}
+ }catch{setFileError("No se pudo eliminar del servidor. Vuelve a intentarlo.")}
  finally{s(false)}
 }
 async function connectURLs(entries){
@@ -364,7 +366,7 @@ async function connectURLs(entries){
    }
    setFileInfo("");
    if(Object.keys(files).length){
-     try{await nexoraFiles("save",files);setFileInfo("Conexiones y datos guardados en este navegador.");}
+     try{await nexoraFiles("save",files);setFileInfo("Conexiones y datos guardados en el servidor.");}
      catch{setFileError("No se pudieron guardar las conexiones. Los datos nuevos solo estarán disponibles en esta pestaña.");}
      t(prev=>({...prev,...parsed}));a({period:"all",type:"all",sector:"all"});
      if(parsed[urlKind])setUrlInput(parsed[urlKind].sourceURL);
@@ -376,13 +378,13 @@ function C(e){r(e),l([])}async function w(e,n=null){if(o||!e.length)return;s(!0)
 if(Object.keys(files).length){
  try{
    await nexoraFiles("save",files);
-   setFileError("");setFileInfo("Cambios guardados en este navegador.");
+   setFileError("");setFileInfo("Cambios guardados en el servidor.");
  }catch{
    setFileError("No se guardaron los cambios. Los nuevos datos solo estarán disponibles en esta pestaña. Revisa el espacio y los permisos del sitio y vuelve a cargar los Excel.");
  }
  t(e=>({...e,...r}));a({period:"all",type:"all",sector:"all"});if(r[urlKind])setUrlInput("");
 }
-l(i),s(!1),m.current&&(m.current.value=``)}let T=re.find(e=>e[0]===n)?.[1],E=!g&&H.jsx(`div`,{className:`notice neutral`,children:`Carga las cuatro fuentes para activar las relaciones y los indicadores de negocio. Los archivos se guardan automáticamente en este navegador.`}),O=b.filter(e=>f===`all`||e.gravedad===f),k=U.includes(n)?e[n]:null,j=H.jsxs(`span`,{className:`status `+(g?`green`:`amber`),children:[H.jsx(`span`,{className:`dot`}),h,`/4 bases`]});return H.jsxs(`div`,{className:`layout`,children:[H.jsxs(`aside`,{className:`sidebar`,children:[H.jsxs(`div`,{className:`brand`,children:[H.jsx(`div`,{className:`mark`,children:`N`}),H.jsxs(`div`,{children:[H.jsx(`strong`,{children:`Nexora`}),H.jsx(`small`,{children:`Analytics`})]})]}),H.jsx(`div`,{className:`nav-label`,children:`ESPACIO DE TRABAJO`}),H.jsx(`nav`,{children:re.map(([t,r,i])=>H.jsxs(`button`,{onClick:()=>C(t),className:n===t?`active`:``,children:[H.jsx(`span`,{className:`nav-icon`,children:i}),r,t===`calidad`&&g&&S>0&&H.jsx(`span`,{className:`nav-count`,children:S}),U.includes(t)&&e[t]&&H.jsx(`span`,{className:`nav-ok`,children:`●`})]},t))}),H.jsxs(`div`,{className:`sidebar-bottom`,children:[H.jsxs(`span`,{className:`status-dark`,children:[H.jsx(`i`,{}),` Entorno de análisis`]}),H.jsxs(`small`,{children:[`Datos en este navegador`,H.jsx(`br`,{}),`Sin modificar archivos fuente`]})]})]}),H.jsxs(`main`,{children:[H.jsxs(`header`,{className:`top`,children:[H.jsxs(`div`,{children:[H.jsxs(`span`,{className:`bread`,children:[`Nexora Telecom / `,T]}),H.jsx(`h1`,{children:n===`dashboard`?`Resumen operativo`:T})]}),H.jsxs(`div`,{className:`top-actions`,children:[j,H.jsx(ie,{secondary:!0,onClick:()=>C(`carga`),children:`Gestionar datos`})]})]}),fileError&&H.jsx("div",{role:"alert",className:"notice error",children:fileError}),fileInfo&&H.jsx("div",{role:"status",className:"notice "+(o?"neutral":"success"),children:fileInfo}),n===`carga`&&H.jsxs(H.Fragment,{children:[H.jsx(`p`,{className:`intro`,children:`Carga los archivos Excel o conecta cada fuente por URL. Nexora valida los encabezados antes de reemplazar los datos de esa base.`}),H.jsxs(`div`,{className:`dropzone`,onDragOver:e=>{e.preventDefault(),d(!0)},onDragLeave:()=>d(!1),onDrop:e=>{e.preventDefault(),d(!1),w([...e.dataTransfer.files])},style:{borderColor:u?`#0c8b7b`:void 0},children:[H.jsx(`span`,{className:`upload-icon`,children:`↑`}),H.jsx(`h2`,{children:`Carga archivos Excel`}),H.jsx(`p`,{children:`Archivos .xlsx · Hasta 30 MB por archivo`}),H.jsxs("div",{style:{display:"flex",gap:"10px",alignItems:"center",justifyContent:"center",flexWrap:"wrap",marginTop:"8px"},children:[
+l(i),s(!1),m.current&&(m.current.value=``)}let T=re.find(e=>e[0]===n)?.[1],E=!g&&H.jsx(`div`,{className:`notice neutral`,children:`Carga las cuatro fuentes para activar las relaciones y los indicadores de negocio. Los archivos se guardan automáticamente en el servidor.`}),O=b.filter(e=>f===`all`||e.gravedad===f),k=U.includes(n)?e[n]:null,j=H.jsxs(`span`,{className:`status `+(g?`green`:`amber`),children:[H.jsx(`span`,{className:`dot`}),h,`/4 bases`]});return H.jsxs(`div`,{className:`layout`,children:[H.jsxs(`aside`,{className:`sidebar`,children:[H.jsxs(`div`,{className:`brand`,children:[H.jsx(`div`,{className:`mark`,children:`N`}),H.jsxs(`div`,{children:[H.jsx(`strong`,{children:`Nexora`}),H.jsx(`small`,{children:`Analytics`})]})]}),H.jsx(`div`,{className:`nav-label`,children:`ESPACIO DE TRABAJO`}),H.jsx(`nav`,{children:re.map(([t,r,i])=>H.jsxs(`button`,{onClick:()=>C(t),className:n===t?`active`:``,children:[H.jsx(`span`,{className:`nav-icon`,children:i}),r,t===`calidad`&&g&&S>0&&H.jsx(`span`,{className:`nav-count`,children:S}),U.includes(t)&&e[t]&&H.jsx(`span`,{className:`nav-ok`,children:`●`})]},t))}),H.jsxs(`div`,{className:`sidebar-bottom`,children:[H.jsxs(`span`,{className:`status-dark`,children:[H.jsx(`i`,{}),` Entorno de análisis`]}),H.jsxs(`small`,{children:[`Datos en el servidor`,H.jsx(`br`,{}),`Sin modificar archivos fuente`]})]})]}),H.jsxs(`main`,{children:[H.jsxs(`header`,{className:`top`,children:[H.jsxs(`div`,{children:[H.jsxs(`span`,{className:`bread`,children:[`Nexora Telecom / `,T]}),H.jsx(`h1`,{children:n===`dashboard`?`Resumen operativo`:T})]}),H.jsxs(`div`,{className:`top-actions`,children:[j,H.jsx(ie,{secondary:!0,onClick:()=>C(`carga`),children:`Gestionar datos`})]})]}),fileError&&H.jsx("div",{role:"alert",className:"notice error",children:fileError}),fileInfo&&H.jsx("div",{role:"status",className:"notice "+(o?"neutral":"success"),children:fileInfo}),n===`carga`&&H.jsxs(H.Fragment,{children:[H.jsx(`p`,{className:`intro`,children:`Carga los archivos Excel o conecta cada fuente por URL. Nexora valida los encabezados antes de reemplazar los datos de esa base.`}),H.jsxs(`div`,{className:`dropzone`,onDragOver:e=>{e.preventDefault(),d(!0)},onDragLeave:()=>d(!1),onDrop:e=>{e.preventDefault(),d(!1),w([...e.dataTransfer.files])},style:{borderColor:u?`#0c8b7b`:void 0},children:[H.jsx(`span`,{className:`upload-icon`,children:`↑`}),H.jsx(`h2`,{children:`Carga archivos Excel`}),H.jsx(`p`,{children:`Archivos .xlsx · Hasta 30 MB por archivo`}),H.jsxs("div",{style:{display:"flex",gap:"10px",alignItems:"center",justifyContent:"center",flexWrap:"wrap",marginTop:"8px"},children:[
  H.jsx(ie,{disabled:o,onClick:()=>m.current?.click(),children:o?`Leyendo archivos…`:`Seleccionar archivos`}),
  H.jsx("button",{type:"button",className:"button secondary","aria-controls":"nexora-url-panel","aria-expanded":urlPanelVisible,disabled:o||authBusy,onClick:()=>openURLPanel(),children:"Vincular por URL"})
 ]}),H.jsx(`input`,{ref:m,type:`file`,accept:`.xlsx`,multiple:!0,hidden:!0,onChange:e=>w([...e.target.files])})]}),urlPanelVisible&&H.jsxs("section",{id:"nexora-url-panel",ref:urlPanelRef,className:"panel",style:{marginTop:"16px",scrollMarginTop:"18px"},children:[
